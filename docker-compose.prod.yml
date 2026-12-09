@@ -33,7 +33,8 @@ services:
       - WHATSAPP_RATE_LIMIT_MS=${WHATSAPP_RATE_LIMIT_MS:-12000}
     volumes:
       - whatsapp_data:/data/wwebjs_auth
-    mem_limit: 768m
+    shm_size: '512m'
+    mem_limit: 1024m
     # No host port published: WhatsApp Web service stays strictly internal to Docker network
     restart: unless-stopped
 

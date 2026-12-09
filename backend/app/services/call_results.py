@@ -1,5 +1,6 @@
 """Webhook signature verification, outcome mapping, and call result persistence."""
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -224,10 +225,21 @@ async def process_sarvam_result(
             except SarvamApiError as exc:
                 logger.warning("Recording download from URL failed: %s", exc)
         elif interaction_id and sarvam.org_id and sarvam.workspace_id:
-            try:
-                audio_bytes = await sarvam.get_recording_bytes(interaction_id)
-            except SarvamApiError as exc:
-                logger.warning("Analytics recording fetch failed: %s", exc)
+            # Sarvam merges call audio asynchronously after the call ends; retry briefly
+            for attempt, delay_s in enumerate((3.0, 6.0, 10.0), start=1):
+                try:
+                    audio_bytes = await sarvam.get_recording_bytes(interaction_id)
+                    if audio_bytes:
+                        break
+                except SarvamApiError as exc:
+                    logger.warning(
+                        "Analytics recording fetch attempt %d/3 failed for %s: %s",
+                        attempt,
+                        interaction_id,
+                        exc,
+                    )
+                    if attempt < 3:
+                        await asyncio.sleep(delay_s)
 
         if audio_bytes:
             safe_ext = "mp3" if (recording_url and ".mp3" in recording_url.lower()) else "wav"

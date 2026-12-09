@@ -73,6 +73,8 @@ function createClient() {
   client = new Client({
     authStrategy: new LocalAuth({ dataPath: DATA_DIR }),
     authTimeoutMs: 120000,
+    userAgent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     puppeteer: {
       headless: true,
       executablePath,
@@ -80,6 +82,7 @@ function createClient() {
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
+        '--disable-blink-features=AutomationControlled',
         '--disable-gpu',
       ],
       timeout: 120000,

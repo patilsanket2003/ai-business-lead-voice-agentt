@@ -78,33 +78,84 @@ export function BatchSheetPage() {
     }
   }
 
+  function validateRowClient(row: ParsedLeadRow): ParsedLeadRow {
+    const errors: string[] = [];
+    const name = row.name.trim();
+    const digits = row.phone.replace(/[^\d+]/g, '');
+    const email = row.email.trim();
+
+    if (!name) errors.push('Missing name');
+    if (!digits) {
+      errors.push('Missing phone number');
+    } else {
+      const cleanDigits = digits.replace(/^\+/, '');
+      if (cleanDigits.length < 10 || cleanDigits.length > 15) {
+        errors.push('Invalid phone number');
+      }
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push('Invalid email format');
+    }
+    if (row.is_dnc) errors.push('Number is on Do Not Call list');
+
+    return {
+      ...row,
+      errors,
+      valid: errors.length === 0,
+    };
+  }
+
+  function recomputeSummary(nextRows: ParsedLeadRow[]) {
+    setSummary({
+      total: nextRows.length,
+      valid: nextRows.filter((r) => r.valid).length,
+      invalid: nextRows.filter((r) => !r.valid).length,
+      duplicates: nextRows.filter((r) => r.is_duplicate).length,
+      do_not_call: nextRows.filter((r) => r.is_dnc).length,
+    });
+  }
+
   function updateCell(idx: number, field: keyof ParsedLeadRow, value: string | boolean) {
-    setRows((prev) =>
-      prev.map((row, i) => (i === idx ? { ...row, [field]: value } : row)),
-    );
+    setRows((prev) => {
+      const next = prev.map((row, i) => {
+        if (i !== idx) return row;
+        const updated = { ...row, [field]: value };
+        if (field === 'phone') {
+          updated.is_dnc = false;
+          updated.is_duplicate = false;
+        }
+        return field === 'skip' ? updated : validateRowClient(updated);
+      });
+      recomputeSummary(next);
+      return next;
+    });
   }
 
   function addEmptyRow() {
-    setRows((prev) => [
-      ...prev,
-      {
-        row_index: prev.length,
-        name: '',
-        phone: '',
-        email: '',
-        company: '',
-        position: '',
-        location: '',
-        summary: '',
-        extra: {},
-        valid: false,
-        is_duplicate: false,
-        is_dnc: false,
-        errors: ['Missing name', 'Missing phone number'],
-        warnings: [],
-        skip: false,
-      },
-    ]);
+    setRows((prev) => {
+      const next = [
+        ...prev,
+        {
+          row_index: prev.length,
+          name: '',
+          phone: '',
+          email: '',
+          company: '',
+          position: '',
+          location: '',
+          summary: '',
+          extra: {},
+          valid: false,
+          is_duplicate: false,
+          is_dnc: false,
+          errors: ['Missing name', 'Missing phone number'],
+          warnings: [],
+          skip: false,
+        },
+      ];
+      recomputeSummary(next);
+      return next;
+    });
   }
 
   async function handleRevalidate() {
