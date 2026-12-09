@@ -1,0 +1,17 @@
+{
+  "name": "zodiac-whatsapp",
+  "version": "1.1.0",
+  "description": "Internal WhatsApp Web service for Zodiac BDE Voice Caller",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "express": "^5.2.1",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "^1.34.7"
+  }
+}
+

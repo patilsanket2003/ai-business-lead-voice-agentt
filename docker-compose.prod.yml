@@ -1,0 +1,42 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    mem_limit: 512m
+    depends_on:
+      - whatsapp
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+    ports:
+      - "127.0.0.1:8080:80"
+    mem_limit: 128m
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  whatsapp:
+    build:
+      context: ./whatsapp
+    environment:
+      - PORT=4000
+      - WHATSAPP_DATA_DIR=/data/wwebjs_auth
+      - WHATSAPP_RATE_LIMIT_MS=${WHATSAPP_RATE_LIMIT_MS:-12000}
+    volumes:
+      - whatsapp_data:/data/wwebjs_auth
+    mem_limit: 768m
+    # No host port published: WhatsApp Web service stays strictly internal to Docker network
+    restart: unless-stopped
+
+volumes:
+  whatsapp_data:
+

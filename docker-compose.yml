@@ -1,0 +1,38 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      - whatsapp
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  whatsapp:
+    build:
+      context: ./whatsapp
+    environment:
+      - PORT=4000
+      - WHATSAPP_DATA_DIR=/data/wwebjs_auth
+      - WHATSAPP_RATE_LIMIT_MS=${WHATSAPP_RATE_LIMIT_MS:-12000}
+    volumes:
+      - whatsapp_data:/data/wwebjs_auth
+    restart: unless-stopped
+
+volumes:
+  whatsapp_data:
+
