@@ -27,12 +27,24 @@ def _send_smtp_sync(
     msg["Subject"] = subject
     msg.set_content(body)
 
-    with smtplib.SMTP(host, port, timeout=20) as server:
-        server.ehlo()
-        server.starttls()
-        server.ehlo()
-        server.login(user, password)
-        server.send_message(msg)
+    clean_password = password.replace(" ", "").strip()
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20) as server:
+            server.ehlo()
+            server.login(user.strip(), clean_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            try:
+                server.login(user.strip(), clean_password)
+            except smtplib.SMTPServerDisconnected as exc:
+                raise smtplib.SMTPAuthenticationError(
+                    535, b"SMTP authentication failed (check SMTP_USER and Gmail App Password)"
+                ) from exc
+            server.send_message(msg)
 
 
 async def send_email_with_retry(
