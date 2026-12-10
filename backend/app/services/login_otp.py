@@ -121,3 +121,4 @@ async def cleanup_old_login_codes(sb: SupabaseClient) -> None:
     """Delete login_codes older than 24 hours."""
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=OTP_RETENTION_HOURS)).isoformat()
     await sb.delete("login_codes", {"created_at": f"lt.{cutoff}"})
+
