@@ -36,6 +36,18 @@ class WhatsAppClient:
         except Exception as exc:
             return {"ready": False, "qr_data_url": None, "error": str(exc)}
 
+    async def request_pairing_code(self, phone: str) -> Dict[str, Any]:
+        resp = await self._http.post(f"{self.base_url}/pairing-code", json={"phone": phone})
+        data = resp.json()
+        if resp.status_code >= 400:
+            raise RuntimeError(data.get("error") or f"HTTP {resp.status_code}")
+        return data
+
+    async def reset_session(self) -> Dict[str, Any]:
+        resp = await self._http.post(f"{self.base_url}/reset")
+        resp.raise_for_status()
+        return resp.json()
+
     async def send_with_retry(
         self,
         phone: str,

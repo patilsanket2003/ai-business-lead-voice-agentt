@@ -15,6 +15,10 @@ class TestSendRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
+class PairingCodeRequest(BaseModel):
+    phone: str
+
+
 @router.get("/status")
 async def whatsapp_status(
     request: Request,
@@ -29,6 +33,27 @@ async def whatsapp_qr(
     _: AuthenticatedUser = Depends(get_current_user),
 ):
     return await request.app.state.whatsapp.get_qr()
+
+
+@router.post("/pairing-code")
+async def whatsapp_pairing_code(
+    body: PairingCodeRequest,
+    request: Request,
+    _: AuthenticatedUser = Depends(get_current_user),
+):
+    norm = normalize_indian_phone(body.phone) or body.phone
+    try:
+        return await request.app.state.whatsapp.request_pairing_code(norm)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/reset")
+async def whatsapp_reset(
+    request: Request,
+    _: AuthenticatedUser = Depends(get_current_user),
+):
+    return await request.app.state.whatsapp.reset_session()
 
 
 @router.post("/test-send")
