@@ -1,21 +1,43 @@
 """Sarvam Voice Agents webhook receiver secured by SARVAM_WEBHOOK_SECRET."""
 
+import asyncio
 import logging
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Request, status
 
-from app.services.call_results import process_sarvam_result, verify_sarvam_webhook
+from app.services.call_results import (
+    process_sarvam_result,
+    sync_call_recording_from_sarvam,
+    verify_sarvam_webhook,
+)
 
 router = APIRouter(prefix="/api", tags=["sarvam-webhook"])
 logger = logging.getLogger(__name__)
 
 
-async def _run_followup_safely(request: Request, call_id: str) -> None:
+async def _post_call_background(request: Request, call_id: str, needs_recording: bool) -> None:
+    """Run LangGraph follow-ups and deferred Sarvam recording backfill without blocking webhook 200."""
     try:
         graph = request.app.state.followup_graph
         await graph.ainvoke({"call_id": call_id})
     except Exception:
         logger.exception("LangGraph post-call followup failed for call_id=%s", call_id)
+
+    if needs_recording:
+        sb = request.app.state.supabase
+        sarvam = request.app.state.sarvam
+        bucket = request.app.state.settings.recordings_bucket
+        for wait_s in (8.0, 15.0):
+            await asyncio.sleep(wait_s)
+            try:
+                rows = await sb.select("calls", filters={"id": f"eq.{call_id}"}, limit=1)
+                if not rows or rows[0].get("recording_path"):
+                    break
+                updated = await sync_call_recording_from_sarvam(rows[0], sb, sarvam, bucket)
+                if updated.get("recording_path"):
+                    break
+            except Exception:
+                logger.exception("Background recording backfill failed for call_id=%s", call_id)
 
 
 @router.post("/sarvam/webhook")
@@ -27,7 +49,7 @@ async def receive_sarvam_webhook(
     x_webhook_secret: Optional[str] = Header(default=None, alias="X-Webhook-Secret"),
     secret: Optional[str] = Query(default=None),
 ):
-    """Receive Sarvam call completion payload, persist result, and trigger LangGraph follow-up."""
+    """Receive Sarvam call completion payload, persist result, and trigger background follow-up."""
     raw_body = await request.body()
     settings = request.app.state.settings
 
@@ -57,7 +79,13 @@ async def receive_sarvam_webhook(
     )
 
     if updated_call and updated_call.get("id"):
-        background_tasks.add_task(_run_followup_safely, request, updated_call["id"])
+        needs_recording = (
+            not updated_call.get("recording_path")
+            and bool(updated_call.get("provider_call_id"))
+            and updated_call.get("status") == "completed"
+        )
+        background_tasks.add_task(
+            _post_call_background, request, updated_call["id"], needs_recording
+        )
 
     return {"received": True, "call_id": updated_call.get("id") if updated_call else None}
-
