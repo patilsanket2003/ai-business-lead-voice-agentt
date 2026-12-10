@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { apiRequest } from './lib/api';
-import { supabase } from './lib/supabase';
 import { AppSettings, AppUser } from './lib/types';
 import { BatchSheetPage } from './pages/BatchSheetPage';
 import { CallDetailPage } from './pages/CallDetailPage';
@@ -26,26 +25,17 @@ const DEFAULT_SETTINGS: AppSettings = {
 export function App() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<AppUser | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   const loadSessionAndProfile = useCallback(async () => {
     setLoading(true);
-    setAuthError(null);
     try {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        setUser(null);
-        return;
-      }
       const me = await apiRequest<AppUser>('/api/me');
       setUser(me);
       const st = await apiRequest<{ settings: AppSettings }>('/api/settings');
       setSettings(st.settings);
-    } catch (err) {
+    } catch {
       setUser(null);
-      setAuthError(err instanceof Error ? err.message : 'Unable to verify account');
-      await supabase.auth.signOut();
     } finally {
       setLoading(false);
     }
@@ -53,12 +43,6 @@ export function App() {
 
   useEffect(() => {
     loadSessionAndProfile();
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        setUser(null);
-      }
-    });
-    return () => sub.subscription.unsubscribe();
   }, [loadSessionAndProfile]);
 
   if (loading) {
@@ -75,12 +59,16 @@ export function App() {
         <Routes>
           <Route
             path="/login"
-            element={<LoginPage onSuccess={loadSessionAndProfile} externalError={authError} />}
+            element={<LoginPage onSuccess={loadSessionAndProfile} />}
           />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       ) : (
-        <Layout user={user} companyName={settings.company_name}>
+        <Layout
+          user={user}
+          companyName={settings.company_name}
+          onLogout={() => setUser(null)}
+        >
           <Routes>
             <Route path="/" element={<HomePage settings={settings} />} />
             <Route path="/batch" element={<BatchSheetPage />} />
@@ -103,4 +91,3 @@ export function App() {
 }
 
 export default App;
-

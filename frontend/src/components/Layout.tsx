@@ -10,20 +10,31 @@ import {
   Table2,
   Users,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { apiRequest } from '../lib/api';
 import { AppUser } from '../lib/types';
 
 interface LayoutProps {
   user: AppUser;
   companyName?: string;
+  onLogout: () => void;
   children: ReactNode;
 }
 
-export function Layout({ user, companyName = 'Zodiac HR Consultants', children }: LayoutProps) {
+export function Layout({
+  user,
+  companyName = 'Zodiac HR Consultants',
+  onLogout,
+  children,
+}: LayoutProps) {
   const navigate = useNavigate();
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // clear local session state regardless
+    }
+    onLogout();
     navigate('/login');
   }
 
@@ -87,4 +98,3 @@ export function Layout({ user, companyName = 'Zodiac HR Consultants', children }
     </div>
   );
 }
-

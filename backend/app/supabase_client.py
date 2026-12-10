@@ -135,6 +135,20 @@ class SupabaseClient:
             raise SupabaseError(resp.status_code, resp.text)
         return resp.json()
 
+    async def sign_in_with_password(self, email: str, password: str) -> Dict[str, Any]:
+        """Verify email and password against Supabase GoTrue password grant."""
+        resp = await self._http.post(
+            f"{self.base_url}/auth/v1/token?grant_type=password",
+            json={"email": email, "password": password},
+            headers={
+                "apikey": self.anon_key,
+                "Content-Type": "application/json",
+            },
+        )
+        if resp.status_code >= 400:
+            raise SupabaseError(resp.status_code, resp.text)
+        return resp.json()
+
     async def admin_list_users(self) -> List[Dict[str, Any]]:
         """List users from Supabase Auth Admin API."""
         resp = await self._http.get(

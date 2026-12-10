@@ -1,23 +1,21 @@
 """Authentication & authorization dependencies for FastAPI routes.
 
 Every protected /api route:
-1. Validates the Bearer JWT against Supabase Auth.
+1. Validates the backend's own signed httpOnly session cookie (`zodiac_session`).
 2. Checks `app_users` for matching `id` with `active = true`.
 3. Optionally enforces `role == 'admin'` for admin-only endpoints.
 """
 
 from dataclasses import dataclass
 from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.services.login_otp import SESSION_COOKIE_NAME, verify_session_token
 from app.supabase_client import SupabaseClient, SupabaseError
-
-bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @dataclass
 class AuthenticatedUser:
-    """Verified application user loaded from Supabase Auth + app_users."""
+    """Verified application user loaded from backend session cookie + app_users."""
 
     id: str
     email: str
@@ -32,29 +30,25 @@ def get_supabase(request: Request) -> SupabaseClient:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    request: Request,
     sb: SupabaseClient = Depends(get_supabase),
 ) -> AuthenticatedUser:
-    """Verify Supabase JWT and confirm user exists in app_users with active = true."""
-    if not credentials or not credentials.credentials:
+    """Verify backend httpOnly session cookie and confirm active row in app_users."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
+            detail="Authentication required",
         )
 
-    token = credentials.credentials
-    try:
-        auth_user = await sb.get_user_from_jwt(token)
-    except SupabaseError as exc:
+    session_data = verify_session_token(request.app.state.settings.app_secret, token)
+    if not session_data:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired session token",
-        ) from exc
+            detail="Invalid or expired session",
+        )
 
-    user_id = auth_user.get("id")
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
-
+    user_id = session_data["user_id"]
     try:
         rows = await sb.select(
             "app_users",
@@ -83,7 +77,7 @@ async def get_current_user(
 
     return AuthenticatedUser(
         id=user_id,
-        email=auth_user.get("email", ""),
+        email=session_data.get("email", ""),
         full_name=profile.get("full_name", ""),
         role=profile.get("role", "employee"),
         active=bool(profile.get("active", False)),
@@ -100,4 +94,3 @@ async def require_admin(
             detail="Admin privileges required",
         )
     return current_user
-

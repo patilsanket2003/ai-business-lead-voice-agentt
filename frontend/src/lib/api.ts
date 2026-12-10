@@ -1,22 +1,12 @@
-import { supabase } from './supabase';
-
-async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  const headers: Record<string, string> = { ...(extra || {}) };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
-}
-
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const isFormData = init.body instanceof FormData;
-  const headers = await authHeaders(
-    isFormData ? undefined : { 'Content-Type': 'application/json' },
-  );
+  const headers: Record<string, string> = isFormData
+    ? {}
+    : { 'Content-Type': 'application/json' };
+
   const res = await fetch(path, {
     ...init,
+    credentials: 'include',
     headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
   });
 
@@ -34,9 +24,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 }
 
 export async function apiDownload(path: string, filename: string, body?: unknown): Promise<void> {
-  const headers = await authHeaders(body ? { 'Content-Type': 'application/json' } : undefined);
+  const headers: Record<string, string> = body ? { 'Content-Type': 'application/json' } : {};
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
+    credentials: 'include',
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -53,4 +44,3 @@ export async function apiDownload(path: string, filename: string, body?: unknown
   a.remove();
   URL.revokeObjectURL(url);
 }
-
