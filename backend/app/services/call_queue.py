@@ -6,7 +6,12 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Set
 
 from app.services.lead_parser import normalize_indian_phone
-from app.services.sarvam_client import SarvamApiError, SarvamClient, build_safe_agent_variables
+from app.services.sarvam_client import (
+    SarvamApiError,
+    SarvamClient,
+    build_initial_bot_message,
+    build_safe_agent_variables,
+)
 from app.supabase_client import SupabaseClient
 
 logger = logging.getLogger(__name__)
@@ -64,14 +69,21 @@ class BatchCallQueueManager:
             {"status": "failed", "outcome": "other", "outcome_note": "Batch stopped by admin"},
         )
 
-    async def _load_limits(self) -> tuple[int, int]:
-        """Load max_concurrent_calls (1..4) and daily_call_cap from settings table."""
+    async def _load_runtime_settings(self) -> tuple[int, int, str, str]:
+        """Load limits and branding from settings table."""
         rows = await self.sb.select("settings", columns="key,value")
         cfg = {r["key"]: r["value"] for r in rows}
         max_conc = int(cfg.get("max_concurrent_calls", 4) or 4)
         max_conc = max(1, min(4, max_conc))
         daily_cap = int(cfg.get("daily_call_cap", 100) or 100)
         daily_cap = max(1, daily_cap)
+        agent_name = str(cfg.get("agent_name") or "Aarav")
+        company_name = str(cfg.get("company_name") or "Zodiac HR Consultants")
+        return max_conc, daily_cap, agent_name, company_name
+
+    async def _load_limits(self) -> tuple[int, int]:
+        """Load max_concurrent_calls (1..4) and daily_call_cap from settings table."""
+        max_conc, daily_cap, _, _ = await self._load_runtime_settings()
         return max_conc, daily_cap
 
     async def _calls_made_today(self) -> int:
@@ -168,7 +180,7 @@ class BatchCallQueueManager:
                     )
                     continue
 
-                max_conc, daily_cap = await self._load_limits()
+                max_conc, daily_cap, agent_name, company_name = await self._load_runtime_settings()
 
                 # Daily cap enforcement
                 if await self._calls_made_today() >= daily_cap:
@@ -188,6 +200,9 @@ class BatchCallQueueManager:
                 # Dial via Sarvam Voice Agents
                 to_phone = normalize_indian_phone(lead.get("phone")) or lead.get("phone")
                 variables = build_safe_agent_variables(lead)
+                greeting = build_initial_bot_message(
+                    lead, agent_name=agent_name, company_name=company_name
+                )
                 await self.sb.update(
                     "calls",
                     {"id": f"eq.{call_row['id']}"},
@@ -197,6 +212,7 @@ class BatchCallQueueManager:
                     res = await self.sarvam.create_outbound_call(
                         to_phone=to_phone,
                         agent_variables=variables,
+                        initial_bot_message=greeting,
                         metadata={
                             "call_id": call_row["id"],
                             "lead_id": lead["id"],

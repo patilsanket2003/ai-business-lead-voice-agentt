@@ -33,26 +33,47 @@ class SarvamApiError(RuntimeError):
         super().__init__(f"Sarvam API error {status_code}: {detail}")
 
 
+def _clean_lead_field(val: Any) -> str:
+    if val is None:
+        return ""
+    text = str(val).strip()
+    if not text or text.lower() in {"none", "null", "nan", "n/a", "-", "--", "—"}:
+        return ""
+    return text
+
+
 def build_safe_agent_variables(lead: Dict[str, Any]) -> Dict[str, str]:
     """Build Sarvam agent_variables with safe defaults so the agent never reads 'None'."""
-    def _clean(val: Any, fallback: str) -> str:
-        if val is None:
-            return fallback
-        text = str(val).strip()
-        if not text or text.lower() in {"none", "null", "nan", "n/a", "-"}:
-            return fallback
-        return text
-
-    raw_summary = _clean(lead.get("summary"), "a brief introduction to our hiring solutions")
+    raw_summary = _clean_lead_field(lead.get("summary")) or "a brief introduction to our hiring solutions"
     short_summary = raw_summary[:240].strip()
 
     return {
-        "name": _clean(lead.get("name"), "there"),
-        "company": _clean(lead.get("company"), "your organisation"),
-        "position": _clean(lead.get("position"), "talent acquisition"),
-        "location": _clean(lead.get("location"), "India"),
+        "name": _clean_lead_field(lead.get("name")) or "there",
+        "company": _clean_lead_field(lead.get("company")) or "your organisation",
+        "position": _clean_lead_field(lead.get("position")) or "talent acquisition",
+        "location": _clean_lead_field(lead.get("location")) or "India",
         "summary": short_summary,
     }
+
+
+def build_initial_bot_message(
+    lead: Dict[str, Any],
+    agent_name: str = "Aarav",
+    company_name: str = "Zodiac HR Consultants",
+) -> str:
+    """Build a crisp spoken greeting with real lead fields so Turn 1 never has blanks."""
+    name = _clean_lead_field(lead.get("name"))
+    company = _clean_lead_field(lead.get("company"))
+    speaker = _clean_lead_field(agent_name) or "Aarav"
+    org = _clean_lead_field(company_name) or "Zodiac HR Consultants"
+
+    if name and company:
+        return f"Hello, this is {speaker} calling from {org}. Am I speaking with {name} from {company}?"
+    if name:
+        return f"Hello, this is {speaker} calling from {org}. Am I speaking with {name}?"
+    if company:
+        return f"Hello, this is {speaker} calling from {org}. Am I speaking with the hiring team at {company}?"
+    return f"Hello, this is {speaker} calling from {org}. Am I speaking with the hiring team?"
 
 
 class SarvamClient:
@@ -118,6 +139,7 @@ class SarvamClient:
         to_phone: str,
         agent_variables: Dict[str, str],
         metadata: Optional[Dict[str, Any]] = None,
+        initial_bot_message: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Trigger a single outbound call via Sarvam Instant Outbound API."""
         if not self.is_configured():
@@ -140,16 +162,20 @@ class SarvamClient:
         if self.webhook_secret:
             webhook_url = f"{webhook_url}?secret={quote(self.webhook_secret, safe='')}"
 
-        payload: Dict[str, Any] = {
-            "app_config": {
-                "app_id": self.agent_id,
-                "app_version": self.app_version,
-                "connection_config": {
-                    "connection_id": self.connection_id,
-                    "agent_phone_number": self.from_number,
-                },
-                "agent_variables": agent_variables,
+        app_config: Dict[str, Any] = {
+            "app_id": self.agent_id,
+            "app_version": self.app_version,
+            "connection_config": {
+                "connection_id": self.connection_id,
+                "agent_phone_number": self.from_number,
             },
+            "agent_variables": agent_variables,
+        }
+        if initial_bot_message:
+            app_config["app_overrides"] = {"initial_bot_message": initial_bot_message}
+
+        payload: Dict[str, Any] = {
+            "app_config": app_config,
             "user_config": {
                 "user_phone_number": to_phone,
             },

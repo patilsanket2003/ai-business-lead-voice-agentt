@@ -13,7 +13,7 @@ from app.services.call_results import (
     sync_call_recording_from_sarvam,
     verify_sarvam_webhook,
 )
-from app.services.sarvam_client import build_safe_agent_variables
+from app.services.sarvam_client import build_initial_bot_message, build_safe_agent_variables
 
 
 class FakeSarvam:
@@ -44,6 +44,23 @@ def test_safe_agent_variables_never_say_none():
         assert v != ""
         assert "none" not in v.lower()
         assert v != "N/A"
+
+
+def test_initial_bot_message_handles_full_and_missing_fields():
+    full = build_initial_bot_message(
+        {"name": "Sanket Patil", "company": "Sunrise Textiles"},
+        agent_name="Aarav",
+        company_name="Zodiac HR Consultants",
+    )
+    assert "Sanket Patil from Sunrise Textiles" in full
+
+    missing = build_initial_bot_message(
+        {"name": None, "company": "N/A"},
+        agent_name="Aarav",
+        company_name="Zodiac HR Consultants",
+    )
+    assert "with  from" not in missing
+    assert "hiring team" in missing
 
 
 def test_verify_sarvam_hmac_signature():
