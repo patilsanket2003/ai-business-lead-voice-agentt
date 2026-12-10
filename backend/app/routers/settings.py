@@ -1,7 +1,7 @@
 """Settings, message templates, and Do Not Call management endpoints."""
 
 from typing import Any, Dict, Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.auth import AuthenticatedUser, get_current_user, get_supabase, require_admin
@@ -23,6 +23,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 class SettingsUpdateRequest(BaseModel):
     company_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     agent_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    sarvam_app_version: Optional[int] = Field(default=None, ge=1, le=999)
     max_concurrent_calls: Optional[int] = Field(default=None, ge=1, le=4)
     daily_call_cap: Optional[int] = Field(default=None, ge=1, le=500)
     followup_mode: Optional[Literal["auto", "approval"]] = None
@@ -44,12 +45,14 @@ class DncPayload(BaseModel):
 
 @router.get("/settings")
 async def get_app_settings(
+    request: Request,
     _: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
     """Fetch application settings merged with defaults."""
     rows = await sb.select("settings", columns="key,value")
     merged = dict(DEFAULT_SETTINGS)
+    merged["sarvam_app_version"] = request.app.state.settings.sarvam_app_version
     for row in rows:
         merged[row["key"]] = row["value"]
     return {"settings": merged}
@@ -58,6 +61,7 @@ async def get_app_settings(
 @router.put("/settings")
 async def update_app_settings(
     body: SettingsUpdateRequest,
+    request: Request,
     _: AuthenticatedUser = Depends(require_admin),
     sb: SupabaseClient = Depends(get_supabase),
 ):
@@ -70,6 +74,7 @@ async def update_app_settings(
     await sb.insert("settings", payload, upsert=True, on_conflict="key")
     rows = await sb.select("settings", columns="key,value")
     merged = dict(DEFAULT_SETTINGS)
+    merged["sarvam_app_version"] = request.app.state.settings.sarvam_app_version
     for row in rows:
         merged[row["key"]] = row["value"]
     return {"settings": merged}

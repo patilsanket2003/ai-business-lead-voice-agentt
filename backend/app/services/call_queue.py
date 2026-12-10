@@ -69,8 +69,8 @@ class BatchCallQueueManager:
             {"status": "failed", "outcome": "other", "outcome_note": "Batch stopped by admin"},
         )
 
-    async def _load_runtime_settings(self) -> tuple[int, int, str, str]:
-        """Load limits and branding from settings table."""
+    async def _load_runtime_settings(self) -> tuple[int, int, str, str, int]:
+        """Load limits, branding, and Sarvam app version from settings table."""
         rows = await self.sb.select("settings", columns="key,value")
         cfg = {r["key"]: r["value"] for r in rows}
         max_conc = int(cfg.get("max_concurrent_calls", 4) or 4)
@@ -79,11 +79,12 @@ class BatchCallQueueManager:
         daily_cap = max(1, daily_cap)
         agent_name = str(cfg.get("agent_name") or "Aarav")
         company_name = str(cfg.get("company_name") or "Zodiac HR Consultants")
-        return max_conc, daily_cap, agent_name, company_name
+        app_version = int(cfg.get("sarvam_app_version") or getattr(self.sarvam, "app_version", 1) or 1)
+        return max_conc, daily_cap, agent_name, company_name, app_version
 
     async def _load_limits(self) -> tuple[int, int]:
         """Load max_concurrent_calls (1..4) and daily_call_cap from settings table."""
-        max_conc, daily_cap, _, _ = await self._load_runtime_settings()
+        max_conc, daily_cap, _, _, _ = await self._load_runtime_settings()
         return max_conc, daily_cap
 
     async def _calls_made_today(self) -> int:
@@ -180,7 +181,7 @@ class BatchCallQueueManager:
                     )
                     continue
 
-                max_conc, daily_cap, agent_name, company_name = await self._load_runtime_settings()
+                max_conc, daily_cap, agent_name, company_name, app_version = await self._load_runtime_settings()
 
                 # Daily cap enforcement
                 if await self._calls_made_today() >= daily_cap:
@@ -213,6 +214,7 @@ class BatchCallQueueManager:
                         to_phone=to_phone,
                         agent_variables=variables,
                         initial_bot_message=greeting,
+                        app_version=app_version,
                         metadata={
                             "call_id": call_row["id"],
                             "lead_id": lead["id"],

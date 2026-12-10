@@ -12,6 +12,7 @@ export interface AppUser {
 export interface AppSettings {
   company_name: string;
   agent_name: string;
+  sarvam_app_version?: number;
   max_concurrent_calls: number;
   daily_call_cap: number;
   followup_mode: 'auto' | 'approval';

@@ -140,6 +140,7 @@ class SarvamClient:
         agent_variables: Dict[str, str],
         metadata: Optional[Dict[str, Any]] = None,
         initial_bot_message: Optional[str] = None,
+        app_version: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Trigger a single outbound call via Sarvam Instant Outbound API."""
         if not self.is_configured():
@@ -164,7 +165,7 @@ class SarvamClient:
 
         app_config: Dict[str, Any] = {
             "app_id": self.agent_id,
-            "app_version": self.app_version,
+            "app_version": app_version or self.app_version,
             "connection_config": {
                 "connection_id": self.connection_id,
                 "agent_phone_number": self.from_number,

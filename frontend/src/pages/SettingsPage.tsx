@@ -122,6 +122,17 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
             />
           </div>
           <div>
+            <label className="label">Sarvam Agent Version</label>
+            <input
+              type="number"
+              min={1}
+              max={999}
+              className="input mono"
+              value={form.sarvam_app_version ?? 4}
+              onChange={(e) => setForm({ ...form, sarvam_app_version: Number(e.target.value) })}
+            />
+          </div>
+          <div>
             <label className="label">Max Concurrent Calls (1–4)</label>
             <input
               type="number"

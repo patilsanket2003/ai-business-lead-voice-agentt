@@ -16,6 +16,7 @@ import { UsersPage } from './pages/UsersPage';
 const DEFAULT_SETTINGS: AppSettings = {
   company_name: 'Zodiac HR Consultants',
   agent_name: 'Zodiac Voice Assistant',
+  sarvam_app_version: 4,
   max_concurrent_calls: 4,
   daily_call_cap: 100,
   followup_mode: 'approval',
