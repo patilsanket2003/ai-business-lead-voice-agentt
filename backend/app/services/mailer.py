@@ -1,14 +1,53 @@
 """SMTP email sender with up to 3 retry attempts and exponential backoff."""
 
 import asyncio
+import html
 import logging
 import smtplib
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import Tuple
 
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+def build_email_message(
+    sender: str,
+    to_email: str,
+    subject: str,
+    body: str,
+    sender_name: str = "Zodiac HR Consultants",
+) -> EmailMessage:
+    """Construct an RFC-compliant multipart email with Message-ID, Date, and Reply-To."""
+    display, addr = parseaddr(sender)
+    from_addr = addr or sender.strip()
+    domain = from_addr.split("@", 1)[1] if "@" in from_addr else "gmail.com"
+
+    msg = EmailMessage()
+    msg["From"] = formataddr((display or sender_name, from_addr))
+    msg["To"] = to_email.strip()
+    msg["Reply-To"] = from_addr
+    msg["Subject"] = subject.strip()
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
+
+    clean_body = body.strip()
+    msg.set_content(clean_body)
+
+    paragraphs = "".join(
+        f"<p style=\"margin:0 0 12px 0;line-height:1.55;\">{html.escape(p).replace(chr(10), '<br>')}</p>"
+        for p in clean_body.split("\n\n")
+        if p.strip()
+    )
+    html_body = (
+        "<!doctype html><html><body style=\"font-family:Arial,Helvetica,sans-serif;"
+        "font-size:14px;color:#1f2937;background:#ffffff;\">"
+        f"{paragraphs}</body></html>"
+    )
+    msg.add_alternative(html_body, subtype="html")
+    return msg
 
 
 def _send_smtp_sync(
@@ -21,11 +60,7 @@ def _send_smtp_sync(
     subject: str,
     body: str,
 ) -> None:
-    msg = EmailMessage()
-    msg["From"] = sender
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    msg.set_content(body)
+    msg = build_email_message(sender=sender, to_email=to_email, subject=subject, body=body)
 
     clean_password = password.replace(" ", "").strip()
     if port == 465:

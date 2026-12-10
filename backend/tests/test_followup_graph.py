@@ -4,6 +4,7 @@ import pytest
 
 from app.config import Settings
 from app.services.followup_graph import build_followup_graph, execute_followup_record
+from app.services.mailer import build_email_message
 
 
 class FakeWhatsApp:
@@ -95,4 +96,18 @@ async def test_langgraph_skips_dnc_leads(fake_sb):
     assert out["results"] == []
     assert len(fake_sb.tables["followups"]) == 0
     assert len(wa.sent) == 0
+
+
+def test_build_email_message_headers_and_multipart():
+    msg = build_email_message(
+        sender="ai.sanketpatil007@gmail.com",
+        to_email="lead@company.in",
+        subject="Following up from Zodiac HR Consultants",
+        body="Hi Priya,\n\nGreat speaking with you today.",
+    )
+    assert "Zodiac HR Consultants" in msg["From"]
+    assert msg["Message-ID"].endswith("@gmail.com>")
+    assert msg["Date"]
+    assert msg["Reply-To"] == "ai.sanketpatil007@gmail.com"
+    assert msg.is_multipart()
 
