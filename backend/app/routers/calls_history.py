@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from app.auth import AuthenticatedUser, get_current_user, get_supabase
-from app.services.call_results import ALLOWED_OUTCOMES
+from app.services.call_results import ALLOWED_OUTCOMES, sync_call_recording_from_sarvam
 from app.services.exporter import generate_csv_bytes, generate_pdf_bytes
 from app.supabase_client import SupabaseClient, SupabaseError
 
@@ -125,6 +125,15 @@ async def get_call_profile(
         raise HTTPException(status_code=404, detail="Call not found")
     call = calls[0]
 
+    # Auto-sync missing recording from Sarvam Analytics if call completed
+    if not call.get("recording_path") and call.get("provider_call_id") and call.get("status") == "completed":
+        call = await sync_call_recording_from_sarvam(
+            call_row=call,
+            sb=sb,
+            sarvam=request.app.state.sarvam,
+            recordings_bucket=request.app.state.settings.recordings_bucket,
+        )
+
     lead: Dict[str, Any] = {}
     if call.get("lead_id"):
         leads = await sb.select("leads", filters={"id": f"eq.{call['lead_id']}"}, limit=1)
@@ -149,6 +158,34 @@ async def get_call_profile(
         "signed_recording_url": signed_recording_url,
         "followups": followups,
     }
+
+
+@router.post("/calls/{call_id}/sync-recording")
+async def sync_call_recording(
+    call_id: str,
+    request: Request,
+    _: AuthenticatedUser = Depends(get_current_user),
+    sb: SupabaseClient = Depends(get_supabase),
+):
+    """Manually fetch and store a call's recording from Sarvam Analytics."""
+    calls = await sb.select("calls", filters={"id": f"eq.{call_id}"}, limit=1)
+    if not calls:
+        raise HTTPException(status_code=404, detail="Call not found")
+    call = await sync_call_recording_from_sarvam(
+        call_row=calls[0],
+        sb=sb,
+        sarvam=request.app.state.sarvam,
+        recordings_bucket=request.app.state.settings.recordings_bucket,
+    )
+    signed_url: Optional[str] = None
+    if call.get("recording_path"):
+        try:
+            signed_url = await sb.create_signed_url(
+                request.app.state.settings.recordings_bucket, call["recording_path"], expires_in=3600
+            )
+        except SupabaseError:
+            signed_url = None
+    return {"call": call, "signed_recording_url": signed_url}
 
 
 async def _build_master_leads(sb: SupabaseClient) -> List[Dict[str, Any]]:

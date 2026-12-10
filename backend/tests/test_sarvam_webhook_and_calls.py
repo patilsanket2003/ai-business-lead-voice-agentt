@@ -10,6 +10,7 @@ from app.services.call_results import (
     ALLOWED_OUTCOMES,
     map_call_outcome,
     process_sarvam_result,
+    sync_call_recording_from_sarvam,
     verify_sarvam_webhook,
 )
 from app.services.sarvam_client import build_safe_agent_variables
@@ -19,6 +20,9 @@ class FakeSarvam:
     org_id = "org-1"
     workspace_id = "ws-1"
 
+    def is_configured(self):
+        return True
+
     async def get_transcript(self, interaction_id: str):
         return {"messages": []}
 
@@ -27,6 +31,9 @@ class FakeSarvam:
 
     async def download_recording_url(self, url: str) -> bytes:
         return b"RIFFfakewavdata"
+
+    async def find_interaction_by_attempt(self, attempt_id: str, around_iso=None):
+        return {"interaction_id": "20261210/test-interaction"}
 
 
 def test_safe_agent_variables_never_say_none():
@@ -121,4 +128,15 @@ async def test_call_queue_dnc_and_limits(fake_sb):
     max_c, cap = await queue._load_limits()
     assert max_c == 4
     assert cap == 100
+
+
+@pytest.mark.asyncio
+async def test_sync_call_recording_from_sarvam(fake_sb):
+    created = await fake_sb.insert(
+        "calls",
+        {"id": "call-sync-1", "batch_id": "b-1", "provider_call_id": "att-sync", "status": "completed"},
+    )
+    updated = await sync_call_recording_from_sarvam(created[0], fake_sb, FakeSarvam(), "recordings")
+    assert updated["recording_path"] == "b-1/call-sync-1.wav"
+    assert "recordings/b-1/call-sync-1.wav" in fake_sb.uploaded_files
 

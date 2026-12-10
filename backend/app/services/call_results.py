@@ -290,3 +290,56 @@ async def process_sarvam_result(
 
     return updated[0] if updated else call_row
 
+
+async def sync_call_recording_from_sarvam(
+    call_row: Dict[str, Any],
+    sb: SupabaseClient,
+    sarvam: SarvamClient,
+    recordings_bucket: str,
+) -> Dict[str, Any]:
+    """Backfill a missing recording (and transcript) for a completed call from Sarvam Analytics."""
+    if call_row.get("recording_path"):
+        return call_row
+    attempt_id = call_row.get("provider_call_id")
+    if not attempt_id or not sarvam.is_configured():
+        return call_row
+
+    interaction = await sarvam.find_interaction_by_attempt(
+        attempt_id=attempt_id,
+        around_iso=call_row.get("created_at"),
+    )
+    if not interaction:
+        return call_row
+
+    interaction_id = interaction.get("interaction_id")
+    if not interaction_id:
+        return call_row
+
+    updates: Dict[str, Any] = {}
+    try:
+        audio_bytes = await sarvam.get_recording_bytes(interaction_id)
+        if audio_bytes:
+            target_path = f"{call_row.get('batch_id') or 'misc'}/{call_row['id']}.wav"
+            recording_path = await sb.upload_bytes(
+                recordings_bucket, target_path, audio_bytes, content_type="audio/wav"
+            )
+            updates["recording_path"] = recording_path
+    except (SarvamApiError, SupabaseError) as exc:
+        logger.warning("On-demand recording sync failed for call=%s: %s", call_row["id"], exc)
+
+    if not call_row.get("transcript"):
+        try:
+            tx_resp = await sarvam.get_transcript(interaction_id)
+            tx_text, tx_json = format_transcript(tx_resp.get("messages"))
+            if tx_text:
+                updates["transcript"] = tx_text
+                updates["transcript_json"] = tx_json
+        except SarvamApiError:
+            pass
+
+    if updates:
+        updated = await sb.update("calls", {"id": f"eq.{call_row['id']}"}, updates)
+        if updated:
+            return updated[0]
+    return call_row
+

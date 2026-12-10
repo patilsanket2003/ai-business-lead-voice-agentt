@@ -13,7 +13,9 @@ Auth header: X-API-Key
 """
 
 import asyncio
+import json
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 import httpx
@@ -191,4 +193,44 @@ class SarvamClient:
         if resp.status_code >= 400:
             raise SarvamApiError(resp.status_code, f"Failed downloading recording: {resp.status_code}")
         return resp.content
+
+    async def find_interaction_by_attempt(
+        self,
+        attempt_id: str,
+        around_iso: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Look up an interaction in Sarvam Analytics matching attempt_id / job_id."""
+        if not attempt_id or not self.org_id or not self.workspace_id or not self.agent_id:
+            return None
+
+        try:
+            anchor = (
+                datetime.fromisoformat(around_iso.replace("Z", "+00:00"))
+                if around_iso
+                else datetime.now(timezone.utc)
+            )
+        except ValueError:
+            anchor = datetime.now(timezone.utc)
+
+        start_dt = (anchor - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_dt = (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        url = f"{self.BASE_ANALYTICS}/{self.org_id}/{self.workspace_id}/{self.agent_id}/interactions"
+
+        for field_name in ("job_id", "attempt_id"):
+            filters = json.dumps([{"field": field_name, "operator": "equals", "value": attempt_id}])
+            resp = await self._request_with_backoff(
+                "GET",
+                url,
+                params={
+                    "start_datetime": start_dt,
+                    "end_datetime": end_dt,
+                    "limit": 5,
+                    "filter_conditions": filters,
+                },
+            )
+            if resp.status_code < 400:
+                items = resp.json().get("items") or []
+                if items:
+                    return items[0]
+        return None
 

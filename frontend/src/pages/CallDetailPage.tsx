@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Volume2 } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Volume2 } from 'lucide-react';
 import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest } from '../lib/api';
 import { CallRecord, FollowupRecord, LeadRecord } from '../lib/types';
@@ -16,6 +16,7 @@ export function CallDetailPage() {
   const { callId } = useParams();
   const [data, setData] = useState<CallProfileResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncingRec, setSyncingRec] = useState(false);
 
   useEffect(() => {
     if (!callId) return;
@@ -23,6 +24,24 @@ export function CallDetailPage() {
       .then(setData)
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load call'));
   }, [callId]);
+
+  async function handleSyncRecording() {
+    if (!callId) return;
+    setSyncingRec(true);
+    try {
+      const res = await apiRequest<{ call: CallRecord; signed_recording_url: string | null }>(
+        `/api/calls/${callId}/sync-recording`,
+        { method: 'POST' },
+      );
+      setData((prev) =>
+        prev ? { ...prev, call: res.call, signed_recording_url: res.signed_recording_url } : prev,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed syncing recording');
+    } finally {
+      setSyncingRec(false);
+    }
+  }
 
   if (error) {
     return (
@@ -92,8 +111,15 @@ export function CallDetailPage() {
           {signed_recording_url ? (
             <audio controls src={signed_recording_url} style={{ width: '100%' }} />
           ) : (
-            <div className="muted" style={{ fontSize: 14 }}>
-              No recording stored for this call.
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span className="muted" style={{ fontSize: 14 }}>
+                No recording stored yet for this call.
+              </span>
+              {call.provider_call_id && (
+                <button className="btn" disabled={syncingRec} onClick={handleSyncRecording}>
+                  <RefreshCw size={14} /> {syncingRec ? 'Fetching...' : 'Fetch from Sarvam'}
+                </button>
+              )}
             </div>
           )}
 
