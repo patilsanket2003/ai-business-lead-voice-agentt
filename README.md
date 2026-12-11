@@ -65,17 +65,4 @@ docker compose up --build
 
 ---
 
-## 4. Manual Test Checklist (Prompt 12)
-
-1. **Login**: Open `/login`, confirm no sign-up route exists, sign in with the seeded admin email/password.
-2. **User Creation**: Open `/users`, create a test user, deactivate and re-activate them; verify deactivated users are blocked on `/api/me`.
-3. **Batch Sheet Parsing**: Open `/batch`, paste 5 leads including 1 invalid phone/missing name and 1 number present in `do_not_call`. Verify errors/DNC badges appear, skip the bad row, export CSV & PDF.
-4. **Real Calls (2 leads)**: Click **Start Batch** for 2 friendly numbers. Watch `/run/:batchId` transition `queued → dialing → in_progress → completed`.
-5. **Webhook, Transcript & Recording**: After Sarvam calls finish, open `/calls/:callId` and verify status, outcome note, transcript turns, and signed audio playback.
-6. **History & Master Sheet**: Open `/history`, test all 8 outcome category filters, switch to **Master Leads Sheet**, and download CSV & PDF.
-7. **Follow-ups (Approval & Auto)**:
-   - In `approval` mode, inspect `/history?tab=approvals`, edit a draft, click **Approve & Send**, verify email arrives via SMTP and WhatsApp sends via `/whatsapp`.
-   - Switch `followup_mode` to `auto` in `/settings`, trigger another call, and verify automatic sending with `do_not_call` leads strictly skipped.
-8. **WhatsApp Persistence**: Scan QR on `/whatsapp`, restart with `docker compose -f docker-compose.prod.yml restart whatsapp`, verify session reconnects without rescanning.
-9. **Stop Mid-Run**: Start a 5-lead batch and click **Stop Batch**; verify queued leads are halted immediately.
 
