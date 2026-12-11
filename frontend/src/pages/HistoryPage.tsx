@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Download, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Download, RefreshCw, Search, Users, X } from 'lucide-react';
 import { StatusBadge } from '../components/StatusBadge';
 import { apiDownload, apiRequest } from '../lib/api';
-import { CallRecord, FollowupRecord } from '../lib/types';
+import { AppUser, CallRecord, EmployeeActivitySummary, FollowupRecord } from '../lib/types';
 
 const OUTCOME_CATEGORIES = [
   { key: 'all', label: 'All Calls' },
@@ -26,6 +26,8 @@ interface HistoryResponse {
 
 interface MasterLeadRow {
   id: string;
+  owner_id?: string;
+  owner_name?: string;
   name: string;
   phone: string;
   email: string;
@@ -37,57 +39,111 @@ interface MasterLeadRow {
   do_not_call: boolean;
 }
 
-export function HistoryPage() {
+interface HistoryPageProps {
+  user: AppUser;
+}
+
+export function HistoryPage({ user }: HistoryPageProps) {
+  const isAdmin = user.role === 'admin';
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as 'calls' | 'master' | 'approvals') || 'calls';
-  const [tab, setTab] = useState<'calls' | 'master' | 'approvals'>(initialTab);
+  const rawTab = searchParams.get('tab') as 'calls' | 'master' | 'approvals' | 'employees' | null;
+  const initialTab =
+    rawTab && (rawTab !== 'employees' || isAdmin) ? rawTab : 'calls';
+  const [tab, setTab] = useState<'calls' | 'master' | 'approvals' | 'employees'>(initialTab);
 
   const [selectedOutcome, setSelectedOutcome] = useState('all');
+  const [selectedOwnerId, setSelectedOwnerId] = useState(searchParams.get('owner_id') || '');
   const [search, setSearch] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [history, setHistory] = useState<HistoryResponse | null>(null);
   const [masterLeads, setMasterLeads] = useState<MasterLeadRow[]>([]);
   const [followups, setFollowups] = useState<FollowupRecord[]>([]);
+  const [employees, setEmployees] = useState<EmployeeActivitySummary[]>([]);
   const [editingFollowups, setEditingFollowups] = useState<Record<string, { subject: string; body: string }>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const loadEmployees = useCallback(async () => {
+    if (!isAdmin) return;
+    const res = await apiRequest<{ employees: EmployeeActivitySummary[] }>('/api/admin/employee-activity');
+    setEmployees(res.employees);
+  }, [isAdmin]);
 
   const loadHistory = useCallback(async () => {
     const qs = new URLSearchParams();
     if (selectedOutcome !== 'all') qs.set('outcome', selectedOutcome);
     if (search.trim()) qs.set('search', search.trim());
     if (dateStr) qs.set('date_str', dateStr);
+    if (isAdmin && selectedOwnerId) qs.set('owner_id', selectedOwnerId);
     const data = await apiRequest<HistoryResponse>(`/api/history?${qs.toString()}`);
     setHistory(data);
-  }, [selectedOutcome, search, dateStr]);
+  }, [selectedOutcome, search, dateStr, isAdmin, selectedOwnerId]);
 
   const loadMaster = useCallback(async () => {
-    const data = await apiRequest<{ leads: MasterLeadRow[] }>('/api/master-leads');
+    const qs = new URLSearchParams();
+    if (isAdmin && selectedOwnerId) qs.set('owner_id', selectedOwnerId);
+    const data = await apiRequest<{ leads: MasterLeadRow[] }>(`/api/master-leads?${qs.toString()}`);
     setMasterLeads(data.leads);
-  }, []);
+  }, [isAdmin, selectedOwnerId]);
 
   const loadFollowups = useCallback(async () => {
-    const data = await apiRequest<{ followups: FollowupRecord[] }>('/api/followups');
+    const qs = new URLSearchParams();
+    if (isAdmin && selectedOwnerId) qs.set('owner_id', selectedOwnerId);
+    const data = await apiRequest<{ followups: FollowupRecord[] }>(`/api/followups?${qs.toString()}`);
     setFollowups(data.followups);
     const map: Record<string, { subject: string; body: string }> = {};
     for (const f of data.followups) {
       map[f.id] = { subject: f.subject || '', body: f.body || '' };
     }
     setEditingFollowups(map);
-  }, []);
+  }, [isAdmin, selectedOwnerId]);
 
   useEffect(() => {
     loadHistory().catch((e) => setError(e.message));
   }, [loadHistory]);
 
   useEffect(() => {
+    if (isAdmin) {
+      loadEmployees().catch(() => {});
+    }
+  }, [isAdmin, loadEmployees]);
+
+  useEffect(() => {
     if (tab === 'master') loadMaster().catch((e) => setError(e.message));
     if (tab === 'approvals') loadFollowups().catch((e) => setError(e.message));
-  }, [tab, loadMaster, loadFollowups]);
+    if (tab === 'employees' && isAdmin) loadEmployees().catch((e) => setError(e.message));
+  }, [tab, isAdmin, loadMaster, loadFollowups, loadEmployees]);
 
-  function switchTab(next: 'calls' | 'master' | 'approvals') {
+  function switchTab(next: 'calls' | 'master' | 'approvals' | 'employees') {
     setTab(next);
-    setSearchParams({ tab: next });
+    const nextParams: Record<string, string> = { tab: next };
+    if (isAdmin && selectedOwnerId) nextParams.owner_id = selectedOwnerId;
+    setSearchParams(nextParams);
+  }
+
+  function inspectEmployeeProfile(ownerId: string) {
+    setSelectedOwnerId(ownerId);
+    setTab('calls');
+    setSearchParams({ tab: 'calls', owner_id: ownerId });
+  }
+
+  async function handleSyncMissingRecordings() {
+    setSyncingAll(true);
+    setSyncNotice(null);
+    setError(null);
+    try {
+      const res = await apiRequest<{ synced_count: number }>('/api/calls/sync-missing-recordings', {
+        method: 'POST',
+      });
+      setSyncNotice(`Synced ${res.synced_count} missing recording(s) from Sarvam into storage.`);
+      await loadHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed syncing recordings');
+    } finally {
+      setSyncingAll(false);
+    }
   }
 
   async function handleFollowupAction(id: string, action: 'approve' | 'reject' | 'retry') {
@@ -110,12 +166,14 @@ export function HistoryPage() {
     }
   }
 
+  const exportSuffix = isAdmin && selectedOwnerId ? `?owner_id=${encodeURIComponent(selectedOwnerId)}` : '';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
         <div>
           <h1 className="display-heading" style={{ fontSize: 34, margin: 0 }}>
-            History & Master Leads
+            {isAdmin ? 'History & Team Activity' : 'My History & Leads'}
           </h1>
           <p className="muted" style={{ margin: '6px 0 0', fontSize: 14 }}>
             Today: <strong className="mono">{history?.today_count ?? 0}</strong> calls · Overall:{' '}
@@ -123,7 +181,7 @@ export function HistoryPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             className={`btn ${tab === 'calls' ? 'btn-primary' : ''}`}
             onClick={() => switchTab('calls')}
@@ -142,13 +200,140 @@ export function HistoryPage() {
           >
             Follow-ups Queue
           </button>
+          {isAdmin && (
+            <button
+              className={`btn ${tab === 'employees' ? 'btn-primary' : ''}`}
+              onClick={() => switchTab('employees')}
+            >
+              <Users size={15} /> Employee History
+            </button>
+          )}
         </div>
       </header>
+
+      {isAdmin && tab !== 'employees' && employees.length > 0 && (
+        <div
+          className="card-elevated"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            padding: '12px 16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Users size={16} style={{ color: 'var(--accent)' }} />
+            <span style={{ fontSize: 13, fontWeight: 500 }}>Filter by Profile:</span>
+            <select
+              className="select"
+              style={{ width: 250, padding: '7px 12px' }}
+              value={selectedOwnerId}
+              onChange={(e) => setSelectedOwnerId(e.target.value)}
+            >
+              <option value="">All Team (Admin + Employees)</option>
+              {employees.map((emp) => (
+                <option key={emp.user_id} value={emp.user_id}>
+                  {emp.full_name} ({emp.role}) — {emp.calls_total} calls
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button className="btn" onClick={handleSyncMissingRecordings} disabled={syncingAll}>
+            <RefreshCw size={14} /> {syncingAll ? 'Syncing Recordings...' : 'Sync Missing Recordings'}
+          </button>
+        </div>
+      )}
+
+      {!isAdmin && tab === 'calls' && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button className="btn" onClick={handleSyncMissingRecordings} disabled={syncingAll}>
+            <RefreshCw size={14} /> {syncingAll ? 'Syncing Recordings...' : 'Sync Missing Recordings'}
+          </button>
+        </div>
+      )}
+
+      {syncNotice && (
+        <div className="card" style={{ color: 'var(--ok)', padding: 12, borderColor: 'rgba(52,211,153,0.35)' }}>
+          {syncNotice}
+        </div>
+      )}
 
       {error && (
         <div className="card" style={{ color: 'var(--danger)', padding: 14 }}>
           {error}
         </div>
+      )}
+
+      {tab === 'employees' && isAdmin && (
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18 }}>
+          {employees.map((emp) => (
+            <div key={emp.user_id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                <div>
+                  <div style={{ fontSize: 18, fontWeight: 600 }}>{emp.full_name}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>{emp.email || emp.user_id}</div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <span className="badge badge-accent">{emp.role}</span>
+                  <span className={`badge ${emp.active ? 'badge-ok' : 'badge-danger'}`}>
+                    {emp.active ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Batches</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600 }}>{emp.batches_count}</div>
+                </div>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Total Calls</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600 }}>{emp.calls_total}</div>
+                </div>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Connected</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600, color: 'var(--info)' }}>
+                    {emp.connected}
+                  </div>
+                </div>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Interested</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600, color: 'var(--ok)' }}>
+                    {emp.interested}
+                  </div>
+                </div>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Callbacks</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600, color: 'var(--accent)' }}>
+                    {emp.callback_scheduled}
+                  </div>
+                </div>
+                <div className="card-elevated" style={{ padding: 10 }}>
+                  <div className="label" style={{ fontSize: 10 }}>Follow-ups</div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 600 }}>
+                    {emp.followups_sent}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Last activity: {emp.last_call_at ? new Date(emp.last_call_at).toLocaleString('en-IN') : 'None yet'}
+                </span>
+                <button
+                  className="btn btn-primary"
+                  style={{ padding: '7px 14px', fontSize: 13 }}
+                  onClick={() => inspectEmployeeProfile(emp.user_id)}
+                >
+                  View History →
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
       )}
 
       {tab === 'calls' && (
@@ -206,6 +391,7 @@ export function HistoryPage() {
                   <th>Company</th>
                   <th>Position</th>
                   <th>Location</th>
+                  {isAdmin && <th>Owner</th>}
                   <th>Outcome</th>
                   <th>Note</th>
                   <th>Duration</th>
@@ -220,6 +406,9 @@ export function HistoryPage() {
                     <td>{item.lead?.company || '—'}</td>
                     <td>{item.lead?.position || '—'}</td>
                     <td>{item.lead?.location || '—'}</td>
+                    {isAdmin && (
+                      <td className="muted">{item.owner_name || '—'}</td>
+                    )}
                     <td><StatusBadge value={item.outcome || item.status} /></td>
                     <td className="muted" style={{ maxWidth: 240 }}>
                       {item.outcome_note || item.error || '—'}
@@ -236,7 +425,7 @@ export function HistoryPage() {
                 ))}
                 {(history?.items || []).length === 0 && (
                   <tr>
-                    <td colSpan={9} className="muted" style={{ textAlign: 'center', padding: 32 }}>
+                    <td colSpan={isAdmin ? 10 : 9} className="muted" style={{ textAlign: 'center', padding: 32 }}>
                       No calls match this filter.
                     </td>
                   </tr>
@@ -251,18 +440,18 @@ export function HistoryPage() {
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div className="muted" style={{ fontSize: 14 }}>
-              Showing all {masterLeads.length} leads across batches.
+              Showing {masterLeads.length} leads.
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
               <button
                 className="btn"
-                onClick={() => apiDownload('/api/master-leads/export/csv', 'zodiac-master-leads.csv')}
+                onClick={() => apiDownload(`/api/master-leads/export/csv${exportSuffix}`, 'zodiac-master-leads.csv')}
               >
                 <Download size={15} /> Download CSV
               </button>
               <button
                 className="btn btn-primary"
-                onClick={() => apiDownload('/api/master-leads/export/pdf', 'zodiac-master-leads.pdf')}
+                onClick={() => apiDownload(`/api/master-leads/export/pdf${exportSuffix}`, 'zodiac-master-leads.pdf')}
               >
                 <Download size={15} /> Download PDF
               </button>
@@ -278,6 +467,7 @@ export function HistoryPage() {
                   <th>Email</th>
                   <th>Company</th>
                   <th>Location</th>
+                  {isAdmin && <th>Owner</th>}
                   <th>Status</th>
                   <th>Callback Time</th>
                 </tr>
@@ -290,6 +480,7 @@ export function HistoryPage() {
                     <td>{ld.email || '—'}</td>
                     <td>{ld.company || '—'}</td>
                     <td>{ld.location || '—'}</td>
+                    {isAdmin && <td className="muted">{ld.owner_name || '—'}</td>}
                     <td><StatusBadge value={ld.raw_outcome} /></td>
                     <td className="mono">
                       {ld.callback_at ? new Date(ld.callback_at).toLocaleString('en-IN') : '—'}
@@ -394,4 +585,3 @@ export function HistoryPage() {
     </div>
   );
 }
-

@@ -11,8 +11,8 @@ class FakeWhatsApp:
     def __init__(self):
         self.sent = []
 
-    async def send_with_retry(self, phone: str, message: str, max_attempts: int = 3):
-        self.sent.append((phone, message))
+    async def send_with_retry(self, phone: str, message: str, user_id=None, max_attempts: int = 3):
+        self.sent.append((user_id, phone, message))
         return True, 1, ""
 
 
@@ -22,6 +22,7 @@ async def test_langgraph_approval_mode_parks_drafts(fake_sb):
         "leads",
         {
             "id": "lead-10",
+            "owner_id": "emp-owner-1",
             "name": "Neha Kapoor",
             "phone": "+919876500001",
             "email": "neha@corp.in",
@@ -34,6 +35,7 @@ async def test_langgraph_approval_mode_parks_drafts(fake_sb):
         {
             "id": "call-10",
             "lead_id": "lead-10",
+            "owner_id": "emp-owner-1",
             "status": "completed",
             "outcome": "interested",
             "transcript": "Agent: Hi Neha\nLead: Yes, please email me details.",
@@ -65,6 +67,7 @@ async def test_langgraph_approval_mode_parks_drafts(fake_sb):
     approved = await execute_followup_record(wa_row["id"], fake_sb, settings, wa)
     assert approved["status"] == "sent"
     assert len(wa.sent) == 1
+    assert wa.sent[0][0] == "emp-owner-1"
 
 
 @pytest.mark.asyncio

@@ -206,6 +206,21 @@ class SupabaseClient:
             raise SupabaseError(resp.status_code, resp.text)
         return object_path
 
+    async def download_bytes(self, bucket: str, object_path: str) -> bytes:
+        """Download raw bytes from a private Supabase Storage bucket."""
+        encoded_path = quote(object_path, safe="/")
+        resp = await self._http.get(
+            f"{self.base_url}/storage/v1/object/{bucket}/{encoded_path}",
+            headers={
+                "apikey": self.service_key,
+                "Authorization": f"Bearer {self.service_key}",
+            },
+            timeout=45.0,
+        )
+        if resp.status_code >= 400:
+            raise SupabaseError(resp.status_code, resp.text)
+        return resp.content
+
     async def create_signed_url(self, bucket: str, object_path: str, expires_in: int = 3600) -> str:
         """Create a short-lived signed URL for private bucket playback."""
         encoded_path = quote(object_path, safe="/")

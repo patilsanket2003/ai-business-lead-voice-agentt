@@ -85,6 +85,27 @@ export interface CallRecord {
   error?: string;
   created_at: string;
   lead?: LeadRecord;
+  owner_id?: string;
+  owner_name?: string;
+  owner_role?: string;
+}
+
+export interface EmployeeActivitySummary {
+  user_id: string;
+  full_name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  batches_count: number;
+  calls_total: number;
+  connected: number;
+  interested: number;
+  callback_scheduled: number;
+  not_interested: number;
+  do_not_call: number;
+  followups_sent: number;
+  followups_pending: number;
+  last_call_at?: string | null;
 }
 
 export interface FollowupRecord {
@@ -101,6 +122,27 @@ export interface FollowupRecord {
   error?: string;
   created_at: string;
   lead?: LeadRecord;
+  owner_id?: string;
+  owner_name?: string;
+  owner_role?: string;
+}
+
+export interface EmployeeActivitySummary {
+  user_id: string;
+  full_name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  batches_count: number;
+  calls_total: number;
+  connected: number;
+  interested: number;
+  callback_scheduled: number;
+  not_interested: number;
+  do_not_call: number;
+  followups_sent: number;
+  followups_pending: number;
+  last_call_at?: string | null;
 }
 
 export interface MessageTemplate {

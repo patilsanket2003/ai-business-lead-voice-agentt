@@ -1,8 +1,8 @@
-"""Internal HTTP client for the WhatsApp Web service container."""
+"""Internal HTTP client for the per-user isolated WhatsApp Web service container."""
 
 import asyncio
 import logging
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from app.config import Settings
@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class WhatsAppClient:
-    """Async client calling internal http://whatsapp:4000 endpoints."""
+    """Async client calling internal http://whatsapp:4000 endpoints scoped by user_id."""
 
     def __init__(self, settings: Settings):
         self.base_url = settings.whatsapp_service_url.rstrip("/")
@@ -20,31 +20,39 @@ class WhatsAppClient:
     async def close(self) -> None:
         await self._http.aclose()
 
-    async def get_status(self) -> Dict[str, Any]:
+    async def get_status(self, user_id: str) -> Dict[str, Any]:
         try:
-            resp = await self._http.get(f"{self.base_url}/status")
+            resp = await self._http.get(
+                f"{self.base_url}/status", params={"user_id": user_id}
+            )
             resp.raise_for_status()
             return resp.json()
         except Exception as exc:
             return {"status": "unreachable", "ready": False, "error": str(exc)}
 
-    async def get_qr(self) -> Dict[str, Any]:
+    async def get_qr(self, user_id: str) -> Dict[str, Any]:
         try:
-            resp = await self._http.get(f"{self.base_url}/qr")
+            resp = await self._http.get(
+                f"{self.base_url}/qr", params={"user_id": user_id}
+            )
             resp.raise_for_status()
             return resp.json()
         except Exception as exc:
             return {"ready": False, "qr_data_url": None, "error": str(exc)}
 
-    async def request_pairing_code(self, phone: str) -> Dict[str, Any]:
-        resp = await self._http.post(f"{self.base_url}/pairing-code", json={"phone": phone})
+    async def request_pairing_code(self, user_id: str, phone: str) -> Dict[str, Any]:
+        resp = await self._http.post(
+            f"{self.base_url}/pairing-code", json={"user_id": user_id, "phone": phone}
+        )
         data = resp.json()
         if resp.status_code >= 400:
             raise RuntimeError(data.get("error") or f"HTTP {resp.status_code}")
         return data
 
-    async def reset_session(self) -> Dict[str, Any]:
-        resp = await self._http.post(f"{self.base_url}/reset")
+    async def reset_session(self, user_id: str) -> Dict[str, Any]:
+        resp = await self._http.post(
+            f"{self.base_url}/reset", json={"user_id": user_id}
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -52,18 +60,21 @@ class WhatsAppClient:
         self,
         phone: str,
         message: str,
+        user_id: Optional[str] = None,
         max_attempts: int = 3,
     ) -> Tuple[bool, int, str]:
-        """Send WhatsApp message via internal service with up to 3 attempts and backoff."""
+        """Send WhatsApp message via the lead owner's WhatsApp session with up to 3 attempts."""
         if not phone:
             return False, 1, "Lead has no phone number"
+        if not user_id:
+            return False, 1, "Missing owner user_id for isolated WhatsApp session"
 
         last_error = ""
         for attempt in range(1, max_attempts + 1):
             try:
                 resp = await self._http.post(
                     f"{self.base_url}/send",
-                    json={"phone": phone, "message": message},
+                    json={"user_id": user_id, "phone": phone, "message": message},
                 )
                 if resp.status_code < 400:
                     data = resp.json()
@@ -75,9 +86,14 @@ class WhatsAppClient:
             except Exception as exc:
                 last_error = str(exc)
 
-            logger.warning("WhatsApp send attempt %d/%d failed: %s", attempt, max_attempts, last_error)
+            logger.warning(
+                "WhatsApp send attempt %d/%d failed for user=%s: %s",
+                attempt,
+                max_attempts,
+                user_id,
+                last_error,
+            )
             if attempt < max_attempts:
                 await asyncio.sleep(2 ** (attempt - 1))
 
         return False, max_attempts, last_error
-

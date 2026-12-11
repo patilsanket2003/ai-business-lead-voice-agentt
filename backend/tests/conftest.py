@@ -162,6 +162,13 @@ class FakeSupabase:
         self.uploaded_files[f"{bucket}/{object_path}"] = data
         return object_path
 
+    async def download_bytes(self, bucket: str, object_path: str) -> bytes:
+        key = f"{bucket}/{object_path}"
+        if key not in self.uploaded_files:
+            from app.supabase_client import SupabaseError
+            raise SupabaseError(404, "Object not found")
+        return self.uploaded_files[key]
+
     async def create_signed_url(self, bucket: str, object_path: str, expires_in: int = 3600) -> str:
         return f"https://signed.local/{bucket}/{object_path}?exp={expires_in}"
 

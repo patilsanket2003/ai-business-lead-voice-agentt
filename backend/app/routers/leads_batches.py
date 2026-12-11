@@ -33,9 +33,13 @@ class ExportSheetRequest(BaseModel):
     rows: List[Dict[str, Any]]
 
 
-async def _load_dnc_and_existing(sb: SupabaseClient) -> tuple[Set[str], Set[str]]:
+async def _load_dnc_and_existing(
+    sb: SupabaseClient,
+    current_user: AuthenticatedUser,
+) -> tuple[Set[str], Set[str]]:
     dnc_rows = await sb.select("do_not_call", columns="phone")
-    lead_rows = await sb.select("leads", columns="phone,do_not_call")
+    lead_filters = None if current_user.role == "admin" else {"owner_id": f"eq.{current_user.id}"}
+    lead_rows = await sb.select("leads", columns="phone,do_not_call", filters=lead_filters)
     dnc_set: Set[str] = {r["phone"] for r in dnc_rows if r.get("phone")}
     existing_set: Set[str] = set()
     for r in lead_rows:
@@ -47,11 +51,25 @@ async def _load_dnc_and_existing(sb: SupabaseClient) -> tuple[Set[str], Set[str]
     return dnc_set, existing_set
 
 
+async def _require_batch_access(
+    sb: SupabaseClient,
+    batch_id: str,
+    current_user: AuthenticatedUser,
+) -> Dict[str, Any]:
+    batches = await sb.select("batches", filters={"id": f"eq.{batch_id}"}, limit=1)
+    if not batches:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    batch = batches[0]
+    if current_user.role != "admin" and batch.get("owner_id") != current_user.id:
+        raise HTTPException(status_code=403, detail="Access denied for this batch")
+    return batch
+
+
 @router.post("/leads/parse")
 async def parse_leads(
     pasted_text: Optional[str] = Form(default=None),
     file: Optional[UploadFile] = File(default=None),
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
     """Parse pasted text (Excel/Google Sheets) or uploaded CSV/XLSX/PDF and validate rows."""
@@ -77,7 +95,7 @@ async def parse_leads(
     else:
         raise HTTPException(status_code=400, detail="Provide pasted_text or upload a file")
 
-    dnc_set, existing_set = await _load_dnc_and_existing(sb)
+    dnc_set, existing_set = await _load_dnc_and_existing(sb, current_user)
     validated, counts = validate_lead_rows(raw_rows, dnc_set, existing_set)
     return {"rows": validated, "summary": counts}
 
@@ -85,11 +103,11 @@ async def parse_leads(
 @router.post("/leads/validate")
 async def revalidate_leads(
     body: ValidateRowsRequest,
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
     """Re-validate edited spreadsheet rows before batch creation."""
-    dnc_set, existing_set = await _load_dnc_and_existing(sb)
+    dnc_set, existing_set = await _load_dnc_and_existing(sb, current_user)
     validated, counts = validate_lead_rows(body.rows, dnc_set, existing_set)
     return {"rows": validated, "summary": counts}
 
@@ -142,10 +160,11 @@ async def export_batch_pdf(
 
 @router.get("/batches")
 async def list_batches(
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
-    batches = await sb.select("batches", order="created_at.desc", limit=50)
+    filters = None if current_user.role == "admin" else {"owner_id": f"eq.{current_user.id}"}
+    batches = await sb.select("batches", filters=filters, order="created_at.desc", limit=50)
     return {"batches": batches}
 
 
@@ -157,7 +176,7 @@ async def create_batch(
     sb: SupabaseClient = Depends(get_supabase),
 ):
     """Create a batch and persist valid, non-skipped, non-DNC leads."""
-    dnc_set, existing_set = await _load_dnc_and_existing(sb)
+    dnc_set, existing_set = await _load_dnc_and_existing(sb, current_user)
     active_rows = [r for r in body.rows if not r.get("skip")]
     validated, counts = validate_lead_rows(active_rows, dnc_set, existing_set)
     ready_rows = [r for r in validated if r["valid"]]
@@ -220,13 +239,11 @@ async def create_batch(
 @router.get("/batches/{batch_id}")
 async def get_batch_detail(
     batch_id: str,
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
     """Fetch batch metadata, leads, and call statuses + counters for Live Run."""
-    batches = await sb.select("batches", filters={"id": f"eq.{batch_id}"}, limit=1)
-    if not batches:
-        raise HTTPException(status_code=404, detail="Batch not found")
+    batch = await _require_batch_access(sb, batch_id, current_user)
 
     leads = await sb.select("leads", filters={"batch_id": f"eq.{batch_id}"}, order="created_at.asc")
     calls = await sb.select("calls", filters={"batch_id": f"eq.{batch_id}"}, order="created_at.asc")
@@ -254,7 +271,7 @@ async def get_batch_detail(
             counters["interested"] += 1
         enriched_calls.append({**c, "lead": lead_map.get(c.get("lead_id"), {})})
 
-    return {"batch": batches[0], "calls": enriched_calls, "counters": counters}
+    return {"batch": batch, "calls": enriched_calls, "counters": counters}
 
 
 @router.post("/batches/{batch_id}/start")
@@ -264,10 +281,9 @@ async def start_batch(
     current_user: AuthenticatedUser = Depends(get_current_user),
     sb: SupabaseClient = Depends(get_supabase),
 ):
-    batches = await sb.select("batches", filters={"id": f"eq.{batch_id}"}, limit=1)
-    if not batches:
-        raise HTTPException(status_code=404, detail="Batch not found")
-    await request.app.state.call_queue.start_batch(batch_id, current_user.id)
+    batch = await _require_batch_access(sb, batch_id, current_user)
+    owner_id = batch.get("owner_id") or current_user.id
+    await request.app.state.call_queue.start_batch(batch_id, owner_id)
     return {"status": "running", "batch_id": batch_id}
 
 
@@ -275,8 +291,10 @@ async def start_batch(
 async def pause_batch(
     batch_id: str,
     request: Request,
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    sb: SupabaseClient = Depends(get_supabase),
 ):
+    await _require_batch_access(sb, batch_id, current_user)
     await request.app.state.call_queue.pause_batch(batch_id)
     return {"status": "paused", "batch_id": batch_id}
 
@@ -286,8 +304,11 @@ async def resume_batch(
     batch_id: str,
     request: Request,
     current_user: AuthenticatedUser = Depends(get_current_user),
+    sb: SupabaseClient = Depends(get_supabase),
 ):
-    await request.app.state.call_queue.resume_batch(batch_id, current_user.id)
+    batch = await _require_batch_access(sb, batch_id, current_user)
+    owner_id = batch.get("owner_id") or current_user.id
+    await request.app.state.call_queue.resume_batch(batch_id, owner_id)
     return {"status": "running", "batch_id": batch_id}
 
 
@@ -295,8 +316,10 @@ async def resume_batch(
 async def stop_batch(
     batch_id: str,
     request: Request,
-    _: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    sb: SupabaseClient = Depends(get_supabase),
 ):
+    await _require_batch_access(sb, batch_id, current_user)
     await request.app.state.call_queue.stop_batch(batch_id)
     return {"status": "stopped", "batch_id": batch_id}
 

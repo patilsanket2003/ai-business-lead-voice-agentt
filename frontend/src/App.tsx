@@ -75,12 +75,12 @@ export function App() {
             <Route path="/batch" element={<BatchSheetPage />} />
             <Route path="/run" element={<LiveRunPage />} />
             <Route path="/run/:batchId" element={<LiveRunPage />} />
-            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/history" element={<HistoryPage user={user} />} />
             <Route path="/calls/:callId" element={<CallDetailPage />} />
             <Route path="/whatsapp" element={<ConnectWhatsAppPage />} />
             <Route
               path="/settings"
-              element={<SettingsPage settings={settings} onSettingsUpdated={setSettings} />}
+              element={<SettingsPage user={user} settings={settings} onSettingsUpdated={setSettings} />}
             />
             {user.role === 'admin' && <Route path="/users" element={<UsersPage />} />}
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -381,8 +381,9 @@ def build_followup_graph(
             results.extend(rows)
 
         if lead.get("phone"):
+            owner_id = state.get("call", {}).get("owner_id") or lead.get("owner_id")
             ok, attempts, err = await wa_client.send_with_retry(
-                lead["phone"], state.get("whatsapp_body") or ""
+                lead["phone"], state.get("whatsapp_body") or "", user_id=owner_id
             )
             rows = await sb.insert(
                 "followups",
@@ -475,7 +476,14 @@ async def execute_followup_record(
     if item["channel"] == "email":
         ok, attempts, err = await send_email_with_retry(settings, lead.get("email") or "", subject, body)
     else:
-        ok, attempts, err = await wa_client.send_with_retry(lead.get("phone") or "", body)
+        owner_id = lead.get("owner_id")
+        if not owner_id and item.get("call_id"):
+            crows = await sb.select("calls", columns="owner_id", filters={"id": f"eq.{item['call_id']}"}, limit=1)
+            if crows:
+                owner_id = crows[0].get("owner_id")
+        ok, attempts, err = await wa_client.send_with_retry(
+            lead.get("phone") or "", body, user_id=owner_id
+        )
 
     total_attempts = int(item.get("attempts") or 0) + attempts
     updated = await sb.update(

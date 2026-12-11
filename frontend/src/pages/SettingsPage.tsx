@@ -1,9 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { AppSettings, MessageTemplate } from '../lib/types';
+import { AppSettings, AppUser, MessageTemplate } from '../lib/types';
 
 interface SettingsPageProps {
+  user: AppUser;
   settings: AppSettings;
   onSettingsUpdated: (next: AppSettings) => void;
 }
@@ -18,7 +19,8 @@ const OUTCOMES = [
   'other',
 ];
 
-export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps) {
+export function SettingsPage({ user, settings, onSettingsUpdated }: SettingsPageProps) {
+  const isAdmin = user.role === 'admin';
   const [form, setForm] = useState<AppSettings>(settings);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [dncList, setDncList] = useState<Array<{ phone: string; reason?: string }>>([]);
@@ -103,6 +105,12 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
         </p>
       </header>
 
+      {!isAdmin && (
+        <div className="card" style={{ borderColor: 'rgba(212,168,83,0.35)', color: 'var(--accent)' }}>
+          Read-only view: only an Admin can modify organization settings, templates, or the Do Not Call registry.
+        </div>
+      )}
+
       <form onSubmit={handleSaveSettings} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
           <div>
@@ -173,7 +181,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
           <div className="muted" style={{ fontSize: 13, color: 'var(--accent)' }}>
             {message || ''}
           </div>
-          <button className="btn btn-primary" type="submit" disabled={saving}>
+          <button className="btn btn-primary" type="submit" disabled={saving || !isAdmin}>
             <Save size={15} /> {saving ? 'Saving...' : 'Save Settings'}
           </button>
         </div>
