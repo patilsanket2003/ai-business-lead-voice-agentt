@@ -1,4 +1,4 @@
-# Zodiac BDE Voice Caller
+# lead BDE Voice Caller
 
 Single-admin outreach console for **Zodiac HR Consultants**:
 - **Frontend**: React + Vite + TypeScript (dark 2027 UI, Zodiac gold accent)
